@@ -1,0 +1,536 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Endless Defence</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#080e1b;color:#fff;
+ font-family:Arial,sans-serif;overflow:hidden;
+ touch-action:none
+}
+#game{
+ width:100vw;height:100dvh;display:flex;
+ flex-direction:column;align-items:center;
+}
+header{
+ width:100%;padding:12px 16px;
+ display:flex;justify-content:space-between;
+ background:#101b30;font-weight:bold;
+}
+#arena{
+ position:relative;flex:1;width:100%;
+ max-width:520px;overflow:hidden;
+}
+canvas{width:100%;height:100%;display:block}
+.screen{
+ position:absolute;inset:0;
+ display:flex;flex-direction:column;
+ justify-content:center;align-items:center;
+ padding:25px;text-align:center;
+ background:#080e1b;
+}
+.hidden{display:none!important}
+h1{font-size:42px;line-height:1.1;margin:0 0 12px}
+h1 span{color:#45d8ff}
+h2{color:#45d8ff}
+p{color:#a9b8ce;line-height:1.5}
+button{
+ border:0;border-radius:10px;padding:15px 22px;
+ background:#119fc9;color:white;
+ font-size:16px;font-weight:bold;
+ width:100%;max-width:320px;margin:7px;
+ cursor:pointer;
+}
+button.secondary{background:#243650}
+button:disabled{background:#354052;color:#8793a5}
+.upgrade{
+ background:#15243a;padding:12px;margin:7px;
+ border-radius:10px;width:100%;max-width:380px;
+ text-align:left;display:flex;justify-content:space-between;
+ align-items:center;gap:10px;
+}
+.upgrade button{width:115px;padding:11px 5px;margin:0;font-size:13px}
+#shop{justify-content:flex-start;overflow-y:auto}
+#shop h2{margin-top:25px}
+#shop button.back{flex-shrink:0}
+.small{font-size:12px;color:#879bb7}
+#hud{
+ position:absolute;top:10px;left:12px;right:12px;
+ display:flex;justify-content:space-between;
+ pointer-events:none;font-weight:bold;
+ text-shadow:0 2px 4px #000;
+}
+#blast{
+ position:absolute;bottom:16px;right:15px;
+ width:90px;height:65px;padding:5px;
+ background:#245b78;font-size:12px;
+}
+</style>
+</head>
+<body>
+<div id="game">
+<header>
+ <span>ENDLESS DEFENCE</span>
+ <span id="bank">COINS: 0</span>
+</header>
+
+<div id="arena">
+<canvas id="canvas"></canvas>
+
+<div id="hud" class="hidden">
+ <span id="wave">WAVE 1</span>
+ <span id="kills">KILLS: 0</span>
+ <span id="multi">x1.0</span>
+</div>
+
+<button id="blast" class="hidden">SHOCKWAVE<br>READY</button>
+
+<div id="menu" class="screen">
+ <h1>ENDLESS<br><span>DEFENCE</span></h1>
+ <p>Survive. Earn. Upgrade. Repeat.</p>
+ <button id="start">START RUN</button>
+ <button id="openShop" class="secondary">UPGRADE LAB</button>
+ <p class="small">Aim by dragging. Your turret fires automatically.</p>
+ <p id="best">BEST WAVE: 0</p>
+</div>
+
+<div id="shop" class="screen hidden">
+ <h2>UPGRADE LAB</h2>
+ <p id="shopCoins">BANK: 0</p>
+ <div id="upgrades" style="width:100%;display:flex;flex-direction:column;align-items:center"></div>
+ <button class="secondary back" id="shopBack">BACK</button>
+</div>
+
+<div id="result" class="screen hidden">
+ <h1>RUN <span>OVER</span></h1>
+ <p>Your defences were breached.</p>
+ <h2 id="resultKills">0 ENEMIES ELIMINATED</h2>
+ <p id="resultWave"></p>
+ <p id="resultBonus"></p>
+ <h2 id="resultCoins"></h2>
+ <button id="resultShop">UPGRADE</button>
+ <button id="again" class="secondary">PLAY AGAIN</button>
+</div>
+</div>
+</div>
+
+<script>
+const canvas=document.getElementById("canvas");
+const ctx=canvas.getContext("2d");
+const $=id=>document.getElementById(id);
+
+let W=480,H=750,DPR=1;
+let state="menu";
+let coins=0,bestWave=0;
+let upgrades={
+ damage:0,rate:0,multi:0,bonus:0,
+ defence:0,shock:0
+};
+
+const upgradeData={
+ damage:["FIREPOWER","Increase projectile damage",35,1.5,20],
+ rate:["FIRING SPEED","Fire more frequently",45,1.5,15],
+ multi:["PROJECTILE COUNT","Fire additional projectiles",100,2,5],
+ bonus:["COIN MULTIPLIER","Increase earnings",60,1.55,20],
+ defence:["DEFENCE INTEGRITY","Survive additional breaches",80,1.6,10],
+ shock:["SHOCKWAVE POWER","Improve special ability",120,1.8,5]
+};
+
+const SAVE="endlessDefenceSave";
+
+function load(){
+ try{
+  let s=JSON.parse(localStorage.getItem(SAVE)||"{}");
+  coins=s.coins||0;
+  bestWave=s.bestWave||0;
+  Object.keys(upgrades).forEach(k=>{
+   upgrades[k]=s.upgrades?.[k]||0;
+  });
+ }catch(e){}
+ updateBank();
+}
+function save(){
+ localStorage.setItem(SAVE,JSON.stringify({
+  coins,bestWave,upgrades
+ }));
+ updateBank();
+}
+function updateBank(){
+ $("bank").textContent="COINS: "+coins;
+ $("shopCoins").textContent="BANK: "+coins;
+ $("best").textContent="BEST WAVE: "+bestWave;
+}
+
+function resize(){
+ const r=$("arena").getBoundingClientRect();
+ DPR=Math.min(devicePixelRatio||1,2);
+ W=r.width;H=r.height;
+ canvas.width=W*DPR;
+ canvas.height=H*DPR;
+ ctx.setTransform(DPR,0,0,DPR,0,0);
+ player.y=H*.81;
+}
+window.addEventListener("resize",resize);
+
+let player={x:240,y:600};
+let aim={x:240,y:250};
+let enemies=[],bullets=[],particles=[];
+let elapsed=0,spawnTimer=0,fireTimer=0;
+let kills=0,breaches=0,wave=1;
+let streak=0,multiplier=1,runCoins=0;
+let integrity=3,shockCooldown=0,shockFlash=0;
+let lastTime=0;
+
+function show(name){
+ ["menu","shop","result"].forEach(id=>{
+  $(id).classList.toggle("hidden",id!==name);
+ });
+ $("hud").classList.toggle("hidden",name!=="game");
+ $("blast").classList.toggle("hidden",name!=="game");
+}
+
+function startRun(){
+ state="game";
+ show("game");
+ enemies=[];bullets=[];particles=[];
+ elapsed=0;spawnTimer=.3;fireTimer=.1;
+ kills=0;breaches=0;wave=1;
+ streak=0;multiplier=1;runCoins=0;
+ integrity=3+upgrades.defence;
+ shockCooldown=0;
+ player.x=W/2;player.y=H*.81;
+ aim.x=W/2;aim.y=H*.4;
+ updateHUD();
+}
+
+function updateHUD(){
+ $("wave").textContent="WAVE "+wave;
+ $("kills").textContent="KILLS: "+kills;
+ $("multi").textContent="x"+multiplier.toFixed(1);
+}
+
+function spawnEnemy(){
+ let type=Math.random();
+ let hp=1,speed=75+wave*5,r=14,color="#ff5268";
+ if(type>.75){
+  hp=2+Math.floor(wave/5);
+  speed*=.7;r=20;color="#a77bff";
+ }else if(type>.5){
+  hp=1+Math.floor(wave/7);
+  speed*=1.4;r=11;color="#ffc65c";
+ }
+ enemies.push({
+  x:25+Math.random()*(W-50),y:-25,
+  hp,maxHp:hp,speed,r,color
+ });
+}
+
+function fire(){
+ if(!enemies.length)return;
+ let dx=aim.x-player.x,dy=aim.y-player.y;
+ let len=Math.hypot(dx,dy)||1;
+ dx/=len;dy/=len;
+ let count=1+upgrades.multi;
+ let damage=1+Math.floor(upgrades.damage/3);
+ for(let i=0;i<count;i++){
+  let angle=(i-(count-1)/2)*.11;
+  let a=Math.atan2(dy,dx)+angle;
+  bullets.push({
+   x:player.x+dx*22,y:player.y+dy*22,
+   vx:Math.cos(a)*620,vy:Math.sin(a)*620,
+   damage,life:1.5
+  });
+ }
+}
+
+function burst(x,y,color,n=8){
+ for(let i=0;i<n;i++){
+  let a=Math.random()*Math.PI*2;
+  let speed=40+Math.random()*160;
+  particles.push({
+   x,y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,
+   life:.4+Math.random()*.3,color
+  });
+ }
+}
+
+function killEnemy(e){
+ kills++;streak++;
+ multiplier=Math.min(5,1+streak*.08+upgrades.bonus*.1);
+ runCoins+=Math.round((2+wave*.18)*multiplier);
+ burst(e.x,e.y,"#ffc65c",13);
+ updateHUD();
+}
+
+function endRun(){
+ state="result";
+ let bonus=Math.floor(kills*.5+streak*2+wave*5);
+ let total=runCoins+bonus;
+ coins+=total;
+ bestWave=Math.max(bestWave,wave);
+ save();
+
+ $("resultKills").textContent=kills+" ENEMIES ELIMINATED";
+ $("resultWave").textContent="HIGHEST WAVE: "+wave;
+ $("resultBonus").textContent="PERFORMANCE BONUS: +"+bonus;
+ $("resultCoins").textContent="TOTAL EARNINGS: +"+total;
+ show("result");
+}
+
+function shockwave(){
+ if(state!=="game"||shockCooldown>0)return;
+ shockCooldown=Math.max(7,18-upgrades.shock*1.7);
+ shockFlash=.5;
+ let radius=260+upgrades.shock*25;
+ for(let i=enemies.length-1;i>=0;i--){
+  let e=enemies[i];
+  if(Math.hypot(e.x-player.x,e.y-player.y)<radius){
+   enemies.splice(i,1);
+   killEnemy(e);
+  }
+ }
+}
+
+function update(dt){
+ if(state!=="game")return;
+
+ elapsed+=dt;
+ wave=1+Math.floor(elapsed/22);
+ spawnTimer-=dt;
+ let spawnInterval=Math.max(.28,1.25-(wave-1)*.055);
+ if(spawnTimer<=0){
+  spawnEnemy();
+  spawnTimer=spawnInterval*(.75+Math.random()*.45);
+ }
+
+ fireTimer-=dt;
+ if(fireTimer<=0){
+  fire();
+  fireTimer=Math.max(.095,.42-upgrades.rate*.018);
+ }
+
+ shockCooldown=Math.max(0,shockCooldown-dt);
+ shockFlash=Math.max(0,shockFlash-dt);
+ $("blast").innerHTML=shockCooldown<=0?
+  "SHOCKWAVE<br>READY":
+  "SHOCKWAVE<br>"+shockCooldown.toFixed(1)+"s";
+
+ for(let i=enemies.length-1;i>=0;i--){
+  let e=enemies[i];
+  let dx=player.x-e.x,dy=player.y-e.y;
+  let len=Math.hypot(dx,dy)||1;
+  e.x+=dx/len*e.speed*dt;
+  e.y+=dy/len*e.speed*dt;
+
+  if(e.y>H*.88){
+   enemies.splice(i,1);
+   breaches++;
+   streak=0;
+   burst(e.x,e.y,"#ff5268",10);
+   if(breaches>=integrity){
+    endRun();return;
+   }
+  }
+ }
+
+ for(let i=bullets.length-1;i>=0;i--){
+  let b=bullets[i];
+  b.x+=b.vx*dt;b.y+=b.vy*dt;b.life-=dt;
+  let hit=false;
+
+  for(let j=enemies.length-1;j>=0;j--){
+   let e=enemies[j];
+   if(Math.hypot(b.x-e.x,b.y-e.y)<e.r+7){
+    e.hp-=b.damage;
+    hit=true;
+    burst(b.x,b.y,"#64dcff",3);
+    if(e.hp<=0){
+     enemies.splice(j,1);
+     killEnemy(e);
+    }
+    break;
+   }
+  }
+  if(hit||b.life<=0||b.y<-20)bullets.splice(i,1);
+ }
+
+ for(let i=particles.length-1;i>=0;i--){
+  let p=particles[i];
+  p.x+=p.vx*dt;p.y+=p.vy*dt;
+  p.vx*=.96;p.vy*=.96;p.life-=dt;
+  if(p.life<=0)particles.splice(i,1);
+ }
+}
+
+function draw(){
+ ctx.fillStyle="#080e1b";
+ ctx.fillRect(0,0,W,H);
+
+ // Grid background
+ ctx.strokeStyle="rgba(80,140,190,.09)";
+ ctx.lineWidth=1;
+ for(let x=0;x<W;x+=40){
+  ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();
+ }
+ for(let y=0;y<H;y+=60){
+  ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();
+ }
+
+ if(state==="game"){
+  let line=H*.88;
+  ctx.strokeStyle="#ff5268";
+  ctx.lineWidth=3;
+  ctx.beginPath();ctx.moveTo(0,line);ctx.lineTo(W,line);ctx.stroke();
+
+  ctx.fillStyle="#ff8994";
+  ctx.font="10px Arial";
+  ctx.fillText("DEFENCE LINE",10,line-8);
+
+  // Enemies
+  for(let e of enemies){
+   ctx.fillStyle=e.color;
+   ctx.beginPath();
+   ctx.arc(e.x,e.y,e.r,0,Math.PI*2);
+   ctx.fill();
+
+   if(e.maxHp>1){
+    ctx.fillStyle="#33445d";
+    ctx.fillRect(e.x-17,e.y-e.r-9,34,4);
+    ctx.fillStyle="#75e6a5";
+    ctx.fillRect(e.x-17,e.y-e.r-9,34*e.hp/e.maxHp,4);
+   }
+  }
+
+  // Bullets
+  for(let b of bullets){
+   ctx.fillStyle="#a7edff";
+   ctx.beginPath();ctx.arc(b.x,b.y,4,0,Math.PI*2);ctx.fill();
+  }
+
+  // Particles
+  for(let p of particles){
+   ctx.globalAlpha=Math.max(0,p.life/0.7);
+   ctx.fillStyle=p.color;
+   ctx.fillRect(p.x,p.y,4,4);
+  }
+  ctx.globalAlpha=1;
+
+  // Shockwave visual
+  if(shockFlash>0){
+   ctx.strokeStyle="rgba(80,220,255,.8)";
+   ctx.lineWidth=5;
+   ctx.beginPath();
+   ctx.arc(player.x,player.y,260*(1-shockFlash),0,Math.PI*2);
+   ctx.stroke();
+  }
+
+  // Turret
+  let angle=Math.atan2(aim.y-player.y,aim.x-player.x);
+  ctx.save();
+  ctx.translate(player.x,player.y);
+  ctx.rotate(angle);
+  ctx.fillStyle="#b5f3ff";
+  ctx.fillRect(0,-7,43,14);
+  ctx.restore();
+
+  ctx.fillStyle="#243c58";
+  ctx.beginPath();ctx.arc(player.x,player.y,25,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle="#4b7c9e";
+  ctx.beginPath();ctx.arc(player.x,player.y,17,0,Math.PI*2);ctx.fill();
+
+  ctx.fillStyle="#ff6473";
+  for(let i=0;i<integrity;i++){
+   ctx.globalAlpha=i<integrity-breaches?1:.2;
+   ctx.beginPath();ctx.arc(18+i*19,105,6,0,Math.PI*2);ctx.fill();
+  }
+  ctx.globalAlpha=1;
+ }
+}
+
+function loop(time){
+ let dt=Math.min((time-lastTime)/1000,.04);
+ lastTime=time;
+ update(dt||0);
+ draw();
+ requestAnimationFrame(loop);
+}
+
+function upgradeCost(key){
+ let [name,desc,base,step,max]=upgradeData[key];
+ return Math.round(base*Math.pow(step,upgrades[key]));
+}
+
+function renderShop(){
+ $("upgrades").innerHTML="";
+ for(let key in upgradeData){
+  let [name,desc,base,step,max]=upgradeData[key];
+  let level=upgrades[key],cost=upgradeCost(key);
+  let row=document.createElement("div");
+  row.className="upgrade";
+
+  let info=document.createElement("div");
+  info.innerHTML="<b>"+name+"</b><br><span class='small'>"+desc+
+   "</span><br><span class='small'>LEVEL "+level+"/"+max+"</span>";
+
+  let button=document.createElement("button");
+  button.textContent=level>=max?"MAX":cost+" COINS";
+  button.disabled=level>=max||coins<cost;
+
+  button.onclick=()=>{
+   if(coins>=cost&&upgrades[key]<max){
+    coins-=cost;
+    upgrades[key]++;
+    save();
+    renderShop();
+   }
+  };
+  row.append(info,button);
+  $("upgrades").append(row);
+ }
+ updateBank();
+}
+
+function openShop(){
+ state="shop";
+ renderShop();
+ show("shop");
+}
+
+// Touch and mouse aiming
+let pointer=false;
+function setAim(e){
+ let r=canvas.getBoundingClientRect();
+ aim.x=e.clientX-r.left;
+ aim.y=e.clientY-r.top;
+}
+canvas.addEventListener("pointerdown",e=>{
+ if(state==="game"){
+  pointer=true;
+  setAim(e);
+ }
+});
+canvas.addEventListener("pointermove",e=>{
+ if(pointer&&state==="game")setAim(e);
+});
+window.addEventListener("pointerup",()=>pointer=false);
+
+$("blast").onclick=shockwave;
+$("start").onclick=startRun;
+$("again").onclick=startRun;
+$("openShop").onclick=openShop;
+$("resultShop").onclick=openShop;
+$("shopBack").onclick=()=>{
+ state="menu";show("menu");
+};
+$("result").addEventListener("click",()=>{});
+
+load();
+resize();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
